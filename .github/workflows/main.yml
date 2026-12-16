@@ -13,7 +13,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            xfce4 xfce4-terminal dbus-x11 xrdp \
+            xfce4 xfce4-terminal dbus-x11 xrdp xorgxrdp \
             flatpak mesa-utils libgl1-mesa-dri mesa-vulkan-drivers
           sudo apt-get clean
 
@@ -28,9 +28,13 @@ jobs:
           sudo systemctl restart xrdp
 
       - name: Install & Configure Sober (Roblox)
+        continue-on-error: true
         run: |
-          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install -y --noninteractive https://sober.vinegarhq.org/sober.flatpakref
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          curl -fsSL https://sober.vinegarhq.org/sober.flatpakref -o /tmp/sober.flatpakref
+          flatpak install --user -y --noninteractive --from /tmp/sober.flatpakref
 
           mkdir -p "${HOME}/.var/app/org.vinegarhq.Sober/config/sober"
           cat << 'EOF' > "${HOME}/.var/app/org.vinegarhq.Sober/config/sober/config.json"
