@@ -1,57 +1,36 @@
-name: Ubuntu RDP Sober
+name: Android 14 Cloud
 
 on:
   workflow_dispatch:
 
 jobs:
-  ubuntu-rdp:
+  android-14:
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
-      - name: Install XFCE, XRDP, Mesa & Flatpak
+      - name: Free Disk Space
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            xfce4 xfce4-terminal dbus-x11 xrdp xorgxrdp \
-            flatpak mesa-utils libgl1-mesa-dri mesa-vulkan-drivers
-          sudo apt-get clean
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
-      - name: Configure XRDP & User Password
+      - name: Enable KVM
         run: |
-          echo "${USER}:P@ssw0rd!" | sudo chpasswd
-          echo "xfce4-session" > "${HOME}/.xsession"
-          chmod +x "${HOME}/.xsession"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
 
-          sudo adduser xrdp ssl-cert
-          sudo systemctl enable xrdp
-          sudo systemctl restart xrdp
-
-      - name: Install & Configure Sober (Roblox)
-        continue-on-error: true
+      - name: Start Android 14 (Play Store)
         run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          curl -fsSL https://sober.vinegarhq.org/sober.flatpakref -o /tmp/sober.flatpakref
-          flatpak install --user -y --noninteractive --from /tmp/sober.flatpakref
-
-          mkdir -p "${HOME}/.var/app/org.vinegarhq.Sober/config/sober"
-          cat << 'EOF' > "${HOME}/.var/app/org.vinegarhq.Sober/config/sober/config.json"
-          {
-            "use_opengl": true
-          }
-          EOF
-
-          mkdir -p "${HOME}/Desktop"
-          cat << 'EOF' > "${HOME}/Desktop/Roblox-Sober.desktop"
-          [Desktop Entry]
-          Name=Roblox (Sober)
-          Exec=env LIBGL_ALWAYS_SOFTWARE=1 flatpak run org.vinegarhq.Sober
-          Type=Application
-          Terminal=true
-          EOF
-          chmod +x "${HOME}/Desktop/Roblox-Sober.desktop"
+          docker run -d \
+            --name android-container \
+            -p 6080:6080 \
+            -e EMULATOR_DEVICE="Samsung Galaxy S10" \
+            -e WEB_VNC=true \
+            --device /dev/kvm \
+            budtmo/docker-android:emulator_playstore_14.0
 
       - name: Install & Connect Tailscale
         env:
@@ -62,7 +41,7 @@ jobs:
 
           sudo tailscale up \
             --authkey="${TAILSCALE_AUTH_KEY}" \
-            --hostname="ubuntu-rdp-${GITHUB_RUN_ID}"
+            --hostname="android14-${GITHUB_RUN_ID}"
 
           TS_IP=""
           for i in $(seq 1 12); do
@@ -80,26 +59,20 @@ jobs:
 
           echo "TAILSCALE_IP=$TS_IP" >> "$GITHUB_ENV"
 
-      - name: Verify XRDP & Show Details
+      - name: Show Android Web URL
         run: |
-          if ! ss -tln | grep -q ":3389 "; then
-            echo "XRDP port 3389 is not listening." >&2
-            exit 1
-          fi
-
           echo ""
           echo "========================================"
-          echo "      UBUNTU XFCE RDP - TAILSCALE"
+          echo "      ANDROID 14 - TAILSCALE NOVNC"
           echo "========================================"
-          echo "Address  : ${TAILSCALE_IP}"
-          echo "Username : ${USER}"
-          echo "Password : P@ssw0rd!"
+          echo "Web URL : http://${TAILSCALE_IP}:6080"
           echo "========================================"
           echo ""
 
-      - name: Keep RDP Alive
+      - name: Keep Android Alive
         run: |
           while true; do
-            echo "[$(date)] Ubuntu RDP is active..."
+            STATUS=$(docker exec android-container cat device_status 2>/dev/null || echo "BOOTING")
+            echo "[$(date)] Android 14 status: ${STATUS}"
             sleep 300
           done
