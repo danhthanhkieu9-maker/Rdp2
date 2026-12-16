@@ -1,102 +1,101 @@
-name: RDP
+name: Ubuntu RDP Sober
 
 on:
   workflow_dispatch:
 
 jobs:
-  secure-rdp:
-    runs-on: windows-latest
-    timeout-minutes: 3600
+  ubuntu-rdp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
 
     steps:
-      - name: Configure RDP
+      - name: Install XFCE, XRDP, Mesa & Flatpak
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-            -Name "fDenyTSConnections" -Value 0 -Force
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            xfce4 xfce4-terminal dbus-x11 xrdp \
+            flatpak mesa-utils libgl1-mesa-dri mesa-vulkan-drivers
+          sudo apt-get clean
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "UserAuthentication" -Value 1 -Force
-
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Restart-Service -Name TermService -Force
-
-      - name: Configure Runner Admin Password
+      - name: Configure XRDP & User Password
         run: |
-          $password = ConvertTo-SecureString "P@ssw0rd!" -AsPlainText -Force
-          Set-LocalUser -Name "runneradmin" -Password $password
+          echo "${USER}:P@ssw0rd!" | sudo chpasswd
+          echo "xfce4-session" > "${HOME}/.xsession"
+          chmod +x "${HOME}/.xsession"
 
-      - name: Install Tailscale
+          sudo adduser xrdp ssl-cert
+          sudo systemctl enable xrdp
+          sudo systemctl restart xrdp
+
+      - name: Install & Configure Sober (Roblox)
         run: |
-          $url = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
-          $installer = "$env:TEMP\tailscale.msi"
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive https://sober.vinegarhq.org/sober.flatpakref
 
-          Invoke-WebRequest -Uri $url -OutFile $installer
+          mkdir -p "${HOME}/.var/app/org.vinegarhq.Sober/config/sober"
+          cat << 'EOF' > "${HOME}/.var/app/org.vinegarhq.Sober/config/sober/config.json"
+          {
+            "use_opengl": true
+          }
+          EOF
 
-          Start-Process msiexec.exe `
-            -ArgumentList "/i", "`"$installer`"", "/quiet", "/norestart" `
-            -Wait
+          mkdir -p "${HOME}/Desktop"
+          cat << 'EOF' > "${HOME}/Desktop/Roblox-Sober.desktop"
+          [Desktop Entry]
+          Name=Roblox (Sober)
+          Exec=env LIBGL_ALWAYS_SOFTWARE=1 flatpak run org.vinegarhq.Sober
+          Type=Application
+          Terminal=true
+          EOF
+          chmod +x "${HOME}/Desktop/Roblox-Sober.desktop"
 
-          Remove-Item $installer -Force
-
-      - name: Connect Tailscale
+      - name: Install & Connect Tailscale
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
-          $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo systemctl enable --now tailscaled
 
-          & $tailscale up `
-            --authkey="$env:TAILSCALE_AUTH_KEY" `
-            --hostname="infinite-rdp-$env:GITHUB_RUN_ID"
+          sudo tailscale up \
+            --authkey="${TAILSCALE_AUTH_KEY}" \
+            --hostname="ubuntu-rdp-${GITHUB_RUN_ID}"
 
-          $tsIP = $null
-
-          for ($i = 1; $i -le 12; $i++) {
-            Start-Sleep -Seconds 5
-            $tsIP = (& $tailscale ip -4 2>$null | Select-Object -First 1).Trim()
-
-            if ($tsIP) {
+          TS_IP=""
+          for i in $(seq 1 12); do
+            sleep 5
+            TS_IP=$(tailscale ip -4 2>/dev/null | head -n 1)
+            if [ -n "$TS_IP" ]; then
               break
-            }
-          }
+            fi
+          done
 
-          if (-not $tsIP) {
-            Write-Error "Tailscale IP was not assigned."
+          if [ -z "$TS_IP" ]; then
+            echo "Tailscale IP was not assigned." >&2
             exit 1
-          }
+          fi
 
-          "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+          echo "TAILSCALE_IP=$TS_IP" >> "$GITHUB_ENV"
 
-      - name: Verify RDP
+      - name: Verify XRDP & Show Details
         run: |
-          Write-Host "Testing RDP on $env:TAILSCALE_IP..."
-
-          $result = Test-NetConnection `
-            -ComputerName $env:TAILSCALE_IP `
-            -Port 3389 `
-            -InformationLevel Quiet
-
-          if (-not $result) {
-            Write-Error "RDP port 3389 is not reachable."
+          if ! ss -tln | grep -q ":3389 "; then
+            echo "XRDP port 3389 is not listening." >&2
             exit 1
-          }
+          fi
 
-          Write-Host "RDP connection is ready."
-
-      - name: Show RDP Details
-        run: |
-          Write-Host ""
-          Write-Host "========================================"
-          Write-Host "       INFINITE RDP - TAILSCALE"
-          Write-Host "========================================"
-          Write-Host "Address  : $env:TAILSCALE_IP"
-          Write-Host "Username : runneradmin"
-          Write-Host "Password : P@ssw0rd!"
-          Write-Host "========================================"
-          Write-Host ""
+          echo ""
+          echo "========================================"
+          echo "      UBUNTU XFCE RDP - TAILSCALE"
+          echo "========================================"
+          echo "Address  : ${TAILSCALE_IP}"
+          echo "Username : ${USER}"
+          echo "Password : P@ssw0rd!"
+          echo "========================================"
+          echo ""
 
       - name: Keep RDP Alive
         run: |
-          while ($true) {
-            Write-Host "[$(Get-Date)] INFINITE RDP is active..."
-            Start-Sleep -Seconds 300
-          }
+          while true; do
+            echo "[$(date)] Ubuntu RDP is active..."
+            sleep 300
+          done
